@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>codex-approver-check</title>
+<style>
+  :root { --bg:#101012; --card:#19191d; --line:#2e2e35; --text:#ececef; --muted:#a2a2ad;
+          --gold:#d9b154; --ok:#8fce8f; --bad:#ef9a8a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 18px 56px; }
+  h1 { margin:0 0 6px; color:var(--gold); font-size:1.65rem; }
+  h2 { margin:0 0 12px; font-size:1rem; color:var(--gold); }
+  p { margin:0 0 12px; color:var(--muted); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px;
+            padding:20px; margin-top:18px; }
+  .badge { display:inline-block; border:1px solid var(--gold); color:var(--gold);
+           border-radius:999px; padding:2px 10px; font-size:.8rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; }
+  label { display:block; font:.85rem ui-monospace,Menlo,Consolas,monospace; color:var(--muted); }
+  select { display:block; width:100%; margin-top:5px; padding:9px 10px; font:inherit;
+           background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; }
+  select:focus-visible, button:focus-visible, input:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+  .toggle { display:flex; align-items:center; gap:10px; margin-top:22px; cursor:pointer; }
+  .toggle input { width:20px; height:20px; accent-color:var(--gold); }
+  button { margin-top:16px; background:none; color:var(--gold); border:1px solid var(--gold);
+           border-radius:8px; padding:7px 14px; font:inherit; cursor:pointer; }
+  #verdict { font-size:1.35rem; font-weight:700; color:var(--gold);
+             border-left:4px solid var(--gold); padding-left:12px; margin-bottom:14px; }
+  ul { margin:0; padding-left:20px; }
+  li { margin-bottom:6px; overflow-wrap:anywhere; }
+  li.pass { color:var(--ok); }
+  li.fail { color:var(--bad); }
+  code { display:block; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg);
+         border-radius:8px; padding:10px 12px; font-size:.85rem; }
+  footer { margin-top:18px; font-size:.85rem; color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>codex-approver-check</h1>
+  <p>When Codex asks for approval, who answers: you, or the automatic reviewer? Set the values from your setup to see the answer and why.</p>
+
+  <section>
+    <h2>Config values</h2>
+    <span class="badge">Starts with demo defaults, not your real config</span>
+    <form id="form">
+      <div class="grid">
+        <label>approvals_reviewer
+          <select id="approvals_reviewer"><option selected>unset</option><option>user</option><option>auto_review</option></select>
+        </label>
+        <label>approval_policy
+          <select id="approval_policy"><option selected>on-request</option><option>never</option><option>granular</option></select>
+        </label>
+        <label>sandbox_mode
+          <select id="sandbox_mode"><option selected>workspace-write</option><option>read-only</option><option>danger-full-access</option></select>
+        </label>
+        <label>provider
+          <select id="provider"><option selected>openai</option><option>custom</option><option>ollama</option></select>
+        </label>
+        <label class="toggle"><input type="checkbox" id="guardian_approval" checked> guardian_approval on</label>
+      </div>
+      <button type="reset">Reset to demo defaults</button>
+    </form>
+  </section>
+
+  <section aria-live="polite">
+    <h2>Verdict</h2>
+    <div id="verdict">JavaScript is required.</div>
+    <ul id="reasons"></ul>
+  </section>
+
+  <section>
+    <h2>Same check in the terminal</h2>
+    <code id="cli"></code>
+  </section>
+
+  <footer>Runs entirely in this page. It reads no files and sends nothing. Models Codex CLI 0.180 rules; managed policy can override your settings.</footer>
+</main>
+
+<script>
+// LOGIC-START
+const VERDICT_TEXT = {
+  auto_review: "auto_review reviews approval requests",
+  user: "You (user) review approval requests",
+  none: "Nobody reviews: no approval requests happen"
+};
+
+function decide(v) {
+  if (v.approval_policy === "never") {
+    return { reviewer: "none", reasons: [
+      "approval_policy is never, so no approvals happen. The reviewer setting has no effect."] };
+  }
+  if (v.approvals_reviewer !== "unset") {
+    return { reviewer: v.approvals_reviewer, reasons: [
+      `approvals_reviewer is explicitly ${v.approvals_reviewer}. An explicit reviewer wins.`] };
+  }
+  const conditions = [
+    [v.provider === "openai", `provider is ${v.provider}`, "needs the built-in OpenAI default endpoint"],
+    [v.guardian_approval === "on", `guardian_approval is ${v.guardian_approval}`, "needs on"],
+    [["on-request", "granular"].includes(v.approval_policy), `approval_policy is ${v.approval_policy}`, "needs on-request or granular"],
+    [v.sandbox_mode === "workspace-write", `sandbox_mode is ${v.sandbox_mode}`, "needs workspace-write"]
+  ];
+  const eligible = conditions.every(c => c[0]);
+  const reasons = ["approvals_reviewer is unset, so the default rules apply."]
+    .concat(conditions.map(([ok, found, need]) => `${ok ? "PASS" : "FAIL"}: ${found} (${need}).`));
+  reasons.push(eligible
+    ? "All conditions pass, so the default is auto_review."
+    : "At least one condition fails, so the reviewer falls back to user.");
+  return { reviewer: eligible ? "auto_review" : "user", reasons };
+}
+// LOGIC-END
+
+const SELECTS = ["approvals_reviewer", "approval_policy", "sandbox_mode", "provider"];
+const form = document.getElementById("form");
+
+function render() {
+  const values = Object.fromEntries(SELECTS.map(id => [id, document.getElementById(id).value]));
+  values.guardian_approval = document.getElementById("guardian_approval").checked ? "on" : "off";
+  const result = decide(values);
+  document.getElementById("verdict").textContent = VERDICT_TEXT[result.reviewer];
+  document.getElementById("reasons").replaceChildren(...result.reasons.map(text => {
+    const li = document.createElement("li");
+    li.textContent = text;
+    if (text.startsWith("PASS")) li.className = "pass";
+    if (text.startsWith("FAIL")) li.className = "fail";
+    return li;
+  }));
+  document.getElementById("cli").textContent = "python3 check.py " +
+    Object.entries(values).map(([k, val]) => `--${k.replaceAll("_", "-")} ${val}`).join(" ");
+}
+
+form.addEventListener("change", render);
+form.addEventListener("reset", () => setTimeout(render));
+render();
+</script>
+</body>
+</html>
